@@ -1,0 +1,14 @@
+{
+  "binary_sha256": "1afa0db8eca73c5d7969944b9f1e6d846de6a1a76800f0c9aede1ad8b1cb9dfb",
+  "files": {
+    "/home/lisa/os_security/bonus_1/examples/gumbo/ascii.c": {
+      "hit": 24,
+      "total": 24
+    },
+    "/home/lisa/os_security/bonus_1/examples/gumbo/ascii.h": {
+      "hit": 5,
+      "total": 5
+    }
+  },
+  "version": 1
+}

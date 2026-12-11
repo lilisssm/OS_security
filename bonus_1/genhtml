@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Extend installed LCOV genhtml with a basic-block summary."""
+import argparse
+import html
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from merge import source_files
+
+
+def original():
+    for name in (os.getenv("GENHTML_ORIGINAL"), "/usr/bin/genhtml", shutil.which("genhtml")):
+        if name and Path(name).is_file() and Path(name).resolve() != Path(__file__).resolve():
+            return name
+    raise ValueError("Install lcov, or set GENHTML_ORIGINAL to the upstream executable")
+
+
+def match_file(parts, sources):
+    # genhtml can strip the leading source directories. Pick the longest unique suffix.
+    for offset in range(len(parts)):
+        suffix = tuple(parts[offset:])
+        matches = [p for p in sources if p.parts[-len(suffix):] == suffix]
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            break
+    raise ValueError(f"ambiguous or missing LCOV path: {'/'.join(parts)}")
+
+
+def badge(hit, total):
+    percent = f"{100 * hit / total:.1f}%" if total else "n/a"
+    return (f'<section class="bb-summary" data-hit="{hit}" data-total="{total}" '
+            'style="font:1em sans-serif;margin:1em 2%;padding:.65em;border:1px solid #acc">'
+            f'<strong>Basic Block Coverage</strong> &nbsp; {hit} / {total} '
+            f'({html.escape(percent)}) &nbsp; <progress value="{hit}" max="{total or 1}">'
+            f'{percent}</progress></section>\n')
+
+
+def augment(root, sources, files):
+    if not sources or not files.keys() <= {str(p) for p in sources}:
+        raise ValueError("LCOV and JSON source sets do not match")
+    for item in files.values():
+        h, t = item["hit"], item["total"]
+        if type(h) != int or type(t) != int or not 0 <= h <= t:
+            raise ValueError("invalid BB counters")
+    mapped = {}
+    directories = {}
+    for page in root.rglob("*.gcov.html"):
+        rel = page.relative_to(root)
+        src = match_file((*rel.parts[:-1], rel.name[:-len(".gcov.html")]), sources)
+        mapped[page] = src
+        directory = page.parent
+        while True:
+            directories.setdefault(directory, set()).add(src)
+            if directory == root:
+                break
+            directory = directory.parent
+    if set(mapped.values()) != sources:
+        raise ValueError("expected an annotated genhtml source page for each LCOV file")
+    for page in root.rglob("*.html"):
+        if page in mapped:
+            group = [mapped[page]]
+        elif re.fullmatch(r"index(?:[-.].*)?\.html", page.name):
+            group = directories.get(page.parent, set())
+        else:
+            func = re.fullmatch(r"(.+)\.func(?:[-.][^.]+)?\.html", page.name)
+            if not func:
+                continue
+            group = [mapped[page.with_name(func[1] + ".gcov.html")]]
+        counts = [files.get(str(p), {"hit": 0, "total": 0}) for p in group]
+        block = badge(sum(x["hit"] for x in counts), sum(x["total"] for x in counts))
+        data = page.read_bytes()
+        body = re.search(br"<body\b[^>]*>", data, re.I)
+        if not body:
+            raise ValueError(f"no body in {page}")
+        page.write_bytes(data[:body.end()] + block.encode("ascii") + data[body.end():])
+
+
+def main():
+    args = sys.argv[1:]
+    tool = original()
+    if not any(x == "--bb-report" or x.startswith("--bb-report=") for x in args):
+        os.execv(tool, [tool, *args])
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--bb-report", type=Path, required=True)
+    parser.add_argument("-o", "--output-directory", type=Path, required=True)
+    opts, rest = parser.parse_known_args(args)
+    # In extended mode use one LCOV tracefile; all other standard arguments go upstream.
+    inputs = [Path(x) for x in rest if not x.startswith("-") and Path(x).is_file()
+              and any(line.startswith(b"SF:") for line in Path(x).read_bytes().splitlines())]
+    if len(inputs) != 1:
+        parser.error("supply one LCOV tracefile with SF records")
+    doc = json.loads(opts.bb_report.read_text())
+    if doc.get("version") != 1:
+        parser.error("unsupported BB report version")
+    dest = opts.output_directory.resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as tmp:
+        tmp = Path(tmp)
+        subprocess.run([tool, *rest, "-o", str(tmp)], check=True)
+        augment(tmp, source_files(inputs[0]), doc["files"])
+        shutil.copytree(tmp, dest, dirs_exist_ok=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as err:
+        sys.exit(f"genhtml: {err}")

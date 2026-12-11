@@ -1,0 +1,10 @@
+{
+  "binary_sha256": "931f3a6fa466328b00814165ceaa278eead5daa54c24a19ba2e001952a7e78d1",
+  "files": {
+    "/home/lisa/os_security/bonus_1/examples/xxhash/xxhash.h": {
+      "hit": 54,
+      "total": 69
+    }
+  },
+  "version": 1
+}

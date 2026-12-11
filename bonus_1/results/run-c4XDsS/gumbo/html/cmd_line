@@ -1,0 +1,1 @@
+genhtml /home/lisa/os_security/bonus_1/results/run-c4XDsS/gumbo/coverage.info --branch-coverage --function-coverage --no-sort --rc derive_function_end_line=0 -o /home/lisa/os_security/bonus_1/results/run-c4XDsS/gumbo/tmphefmk35t
